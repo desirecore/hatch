@@ -38,16 +38,20 @@ while queue:
             queue.append(dep["pkg"])
 
 rust = []
+missing = []
 for package_id in sorted(seen - {pyapp}):
     p = packages[package_id]
     if not str(p.get("source", "")).startswith("registry+https://github.com/rust-lang/crates.io-index"):
         raise SystemExit(f"Unrecognized crate source: {p['id']}")
     source = Path(p["manifest_path"]).parent
-    files = {f for f in source.rglob("*") if f.is_file() and names.match(f.name)}
+    files = {f for f in source.rglob("*") if f.is_file() and
+             (names.match(f.name) or any(part.casefold() in {"licenses", "licences", "notices"}
+                                         for part in f.relative_to(source).parts[:-1]))}
     if p["license_file"]:
         files.add(source / p["license_file"])
     if not files:
-        raise SystemExit(f"No source license file for {p['name']}@{p['version']}")
+        missing.append(f"Cargo: {p['name']}@{p['version']}")
+        continue
     output = notices / "rust" / f"{p['name']}-{p['version']}"
     for path in sorted(files):
         dest = output / path.resolve().relative_to(source.resolve())
@@ -62,10 +66,13 @@ for d in sorted(importlib.metadata.distributions(), key=lambda d: d.metadata["Na
                      if ".dist-info/" in str(f) and ("/licenses/" in str(f) or names.match(f.name))]
     files = [f.resolve().relative_to(root.resolve()).as_posix() for f in license_paths if f.is_file()]
     if not files:
-        raise SystemExit(f"No installed license file for {d.metadata['Name']}=={d.version}")
+        missing.append(f"Python: {d.metadata['Name']}=={d.version}")
+        continue
     python.append({"name": d.metadata["Name"], "version": d.version, "notices": sorted(files)})
 if not (root / "LICENSE.txt").is_file():
-    raise SystemExit("CPython license is missing")
+    missing.append("CPython: LICENSE.txt")
+if missing:
+    raise SystemExit("Missing notice evidence: " + ", ".join(missing))
 record = {
     "forkCommit": os.environ["GITHUB_SHA"],
     "hatchUpstream": "b998d2b755bc0dca20054f96da8981532444fc2a",
