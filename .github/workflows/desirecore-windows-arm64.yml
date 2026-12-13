@@ -1,7 +1,7 @@
 name: Hatch 1.16.5 Windows ARM64
 on:
   push:
-    branches: [windows-arm64-hatch-1.16.5]
+    branches: [windows-arm64-hatch-1.16.5, windows-arm64-package-candidate]
 
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
       run:
         shell: pwsh
     env:
+      CARGO_HOME: ${{ runner.temp }}/hatch-arm64-cargo
       ARCHIVE_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.13.9%2B20251014-aarch64-pc-windows-msvc-install_only_stripped.tar.gz
       ARCHIVE_SHA256: 419cce7a099d21389fca32a9fd4f7364fc61b91a760369c803de57c6ee1ddb99
       PYAPP_REVISION: 64915ae63e21af4dccfa217aeca2b83af5a12a3b
@@ -66,6 +67,11 @@ jobs:
           rustup run $env:RUST_TOOLCHAIN rustc -vV
           rustup run $env:RUST_TOOLCHAIN cargo install --path pyapp --locked --target aarch64-pc-windows-msvc --root launcher
           Copy-Item launcher/bin/pyapp.exe launcher/bin/hatch.exe
+          $lock = (git -C pyapp hash-object Cargo.lock).Trim()
+          if ($lock -cne 'f5240046672e6b2e4636d74b4369e7193ed569dc') { throw 'Unexpected pinned PyApp Cargo.lock' }
+          rustup run $env:RUST_TOOLCHAIN cargo metadata --manifest-path pyapp/Cargo.toml --locked --format-version 1 --filter-platform aarch64-pc-windows-msvc |
+            Set-Content -Encoding utf8NoBOM cargo-metadata.json
+          & $python ci/collect-windows-arm64-notices.py cargo-metadata.json
       - name: Validate PE and run with relocated bootstrap
         run: |
           $ErrorActionPreference = 'Stop'
@@ -108,7 +114,8 @@ jobs:
           Assert-Arm64 $managed
           & $managed -c "import platform, sys; assert platform.machine().upper() == 'ARM64'; assert sys.version_info[:3] == (3, 13, 9)"
           Copy-Item LICENSE.txt out/Hatch-LICENSE.txt
-          Copy-Item pyapp/LICENSE* out/
+          Copy-Item bootstrap/python/DesireCore-third-party/NOTICE.json out/NOTICE.json
+          if (!(Test-Path 'smoke path/python/DesireCore-third-party/NOTICE.json' -PathType Leaf)) { throw 'Bootstrap omitted notices' }
           @(
             "Hatch upstream: b998d2b755bc0dca20054f96da8981532444fc2a",
             "Fork build: $env:GITHUB_SHA",
