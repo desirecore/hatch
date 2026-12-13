@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-arm64-hatch
+  group: windows-arm64-hatch-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +19,6 @@ jobs:
       run:
         shell: pwsh
     env:
-      CARGO_HOME: ${{ runner.temp }}/hatch-arm64-cargo
       ARCHIVE_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.13.9%2B20251014-aarch64-pc-windows-msvc-install_only_stripped.tar.gz
       ARCHIVE_SHA256: 419cce7a099d21389fca32a9fd4f7364fc61b91a760369c803de57c6ee1ddb99
       PYAPP_REVISION: 64915ae63e21af4dccfa217aeca2b83af5a12a3b
@@ -36,6 +35,7 @@ jobs:
           if ($env:RUNNER_ARCH -ne 'ARM64' -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'Arm64') {
             throw 'A native Windows ARM64 runner is required'
           }
+          $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP hatch-arm64-cargo
           New-Item -ItemType Directory -Path bootstrap,wheels,out | Out-Null
           curl.exe --fail --silent --show-error --location --retry 3 --output python.tar.gz $env:ARCHIVE_URL
           $actualHash = (Get-FileHash python.tar.gz -Algorithm SHA256).Hash
