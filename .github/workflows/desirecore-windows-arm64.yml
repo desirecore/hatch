@@ -36,9 +36,11 @@ jobs:
             throw 'A native Windows ARM64 runner is required'
           }
           New-Item -ItemType Directory -Path bootstrap,wheels,out | Out-Null
-          Invoke-WebRequest $env:ARCHIVE_URL -OutFile python.tar.gz
-          if ((Get-FileHash python.tar.gz -Algorithm SHA256).Hash -ne $env:ARCHIVE_SHA256) {
-            throw 'Python bootstrap SHA-256 mismatch'
+          curl.exe --fail --silent --show-error --location --retry 3 --output python.tar.gz $env:ARCHIVE_URL
+          $actualHash = (Get-FileHash python.tar.gz -Algorithm SHA256).Hash
+          $actualSize = (Get-Item python.tar.gz).Length
+          if ($actualSize -ne 20048395 -or $actualHash -ne $env:ARCHIVE_SHA256) {
+            throw "Python bootstrap integrity mismatch: bytes=$actualSize, SHA-256=$actualHash"
           }
           tar.exe -xzf python.tar.gz -C bootstrap
           $python = (Resolve-Path bootstrap/python/python.exe).Path
