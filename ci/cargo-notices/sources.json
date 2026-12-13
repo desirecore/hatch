@@ -1,0 +1,26 @@
+{
+  "highway@1.1.0": {
+    "repository": "nickbabcock/highway-rs",
+    "revision": "f041209ee9b9f470375cd363f3c0c581835305de",
+    "path": "LICENSE.txt",
+    "blob": "f85e365de02a257e41b27305e74277428218ff96"
+  },
+  "http-body@1.0.0": {
+    "repository": "hyperium/http-body",
+    "revision": "2474edda2035ea4c6bb22f79417d7964479b2a10",
+    "path": "LICENSE",
+    "blob": "27b08f2874d1e63b9ab831eda36577fcb4bf1f51"
+  },
+  "http-body-util@0.1.1": {
+    "repository": "hyperium/http-body",
+    "revision": "b5c769dafecbafc57d2b154a4688cf8c3055de4f",
+    "path": "LICENSE",
+    "blob": "27b08f2874d1e63b9ab831eda36577fcb4bf1f51"
+  },
+  "number_prefix@0.4.0": {
+    "repository": "ogham/rust-number-prefix",
+    "revision": "eb6ebd215d50df1b199737f0356b988bebaedc84",
+    "path": "LICENCE",
+    "blob": "c38fffa64e0530048d17ca35332f4e35c001f16c"
+  }
+}

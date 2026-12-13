@@ -37,6 +37,8 @@ while queue:
         if any(kind["kind"] != "dev" for kind in dep["dep_kinds"]):
             queue.append(dep["pkg"])
 
+pinned_dir = Path(__file__).resolve().parent / "cargo-notices"
+pinned = json.loads((pinned_dir / "sources.json").read_text(encoding="utf-8"))
 rust = []
 missing = []
 for package_id in sorted(seen - {pyapp}):
@@ -49,16 +51,31 @@ for package_id in sorted(seen - {pyapp}):
                                          for part in f.relative_to(source).parts[:-1]))}
     if p["license_file"]:
         files.add(source / p["license_file"])
-    if not files:
-        missing.append(f"Cargo: {p['name']}@{p['version']}")
-        continue
+    key = f"{p['name']}@{p['version']}"
     output = notices / "rust" / f"{p['name']}-{p['version']}"
+    upstream = None
+    if not files:
+        upstream = pinned.get(key)
+        if not upstream:
+            missing.append(f"Cargo: {key}")
+            continue
+        vcs = json.loads((source / ".cargo_vcs_info.json").read_text(encoding="utf-8"))
+        if vcs["git"]["sha1"] != upstream["revision"]:
+            raise SystemExit(f"Crate source revision does not match notice: {key}")
+        raw = (pinned_dir / (key + ".txt")).read_bytes().replace(b"\r\n", b"\n")
+        blob = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+        if blob != upstream["blob"]:
+            raise SystemExit(f"Notice source blob does not match: {key}")
+        output.mkdir(parents=True)
+        (output / "LICENSE").write_bytes(raw)
     for path in sorted(files):
         dest = output / path.resolve().relative_to(source.resolve())
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
     rust.append({"name": p["name"], "version": p["version"], "license": p["license"],
+                 "upstreamNotice": upstream,
                  "notices": [f.relative_to(notices).as_posix() for f in sorted(output.rglob("*")) if f.is_file()]})
+
 
 python = []
 for d in sorted(importlib.metadata.distributions(), key=lambda d: d.metadata["Name"].casefold()):
