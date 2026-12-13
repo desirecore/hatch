@@ -20,7 +20,7 @@ jobs:
         shell: pwsh
     env:
       ARCHIVE_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.13.9%2B20251014-aarch64-pc-windows-msvc-install_only_stripped.tar.gz
-      ARCHIVE_SHA256: 419cce7a099d21389fca32a9fd4f7364fc61b1a760369c803de57c6ee1ddb99
+      ARCHIVE_SHA256: 419cce7a099d21389fca32a9fd4f7364fc61b91a760369c803de57c6ee1ddb99
       PYAPP_REVISION: 64915ae63e21af4dccfa217aeca2b83af5a12a3b
       RUST_TOOLCHAIN: 1.91.1-aarch64-pc-windows-msvc
       PYTHONDONTWRITEBYTECODE: '1'
@@ -120,10 +120,5 @@ jobs:
             (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
           } | Set-Content SHA256SUMS
           Move-Item SHA256SUMS out/
-      - name: Upload CI candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: hatch-1.16.5-windows-arm64
-          path: out/
-          if-no-files-found: error
-          retention-days: 14
+          Get-Content out/PROVENANCE.txt | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Get-Content out/SHA256SUMS | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
