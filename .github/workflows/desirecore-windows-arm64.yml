@@ -1,0 +1,127 @@
+name: Hatch 1.16.5 Windows ARM64
+on:
+  push:
+    branches: [windows-arm64-hatch-1.16.5]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-arm64-hatch
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'desirecore/hatch'
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      ARCHIVE_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.13.9%2B20251014-aarch64-pc-windows-msvc-install_only_stripped.tar.gz
+      ARCHIVE_SHA256: 419cce7a099d21389fca32a9fd4f7364fc61b1a760369c803de57c6ee1ddb99
+      PYAPP_REVISION: 64915ae63e21af4dccfa217aeca2b83af5a12a3b
+      RUST_TOOLCHAIN: 1.91.1-aarch64-pc-windows-msvc
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build native launcher and pinned Python bootstrap
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ARCH -ne 'ARM64' -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'Arm64') {
+            throw 'A native Windows ARM64 runner is required'
+          }
+          New-Item -ItemType Directory -Path bootstrap,wheels,out | Out-Null
+          Invoke-WebRequest $env:ARCHIVE_URL -OutFile python.tar.gz
+          if ((Get-FileHash python.tar.gz -Algorithm SHA256).Hash -ne $env:ARCHIVE_SHA256) {
+            throw 'Python bootstrap SHA-256 mismatch'
+          }
+          tar.exe -xzf python.tar.gz -C bootstrap
+          $python = (Resolve-Path bootstrap/python/python.exe).Path
+          & $python -c "import platform, sys; assert platform.machine().upper() == 'ARM64'; assert sys.version_info[:3] == (3, 13, 9)"
+          & $python -m pip --isolated --disable-pip-version-check download --index-url https://pypi.org/simple --only-binary=:all: --require-hashes --dest wheels -r ci/windows-arm64-requirements.txt
+          & $python -m pip --isolated --disable-pip-version-check install --no-index --no-compile --require-hashes --find-links wheels -r ci/windows-arm64-requirements.txt
+          & $python -m pip --isolated check
+          git init --quiet pyapp
+          git -C pyapp -c core.autocrlf=false fetch --quiet --depth=1 https://github.com/ofek/pyapp $env:PYAPP_REVISION
+          git -C pyapp -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
+          if ((git -C pyapp rev-parse HEAD).Trim() -ne $env:PYAPP_REVISION) { throw 'PyApp revision mismatch' }
+          & $python ci/prepare-windows-arm64.py
+          & $python -c "import os; from hatch.python.resolve import get_distribution; d = get_distribution('3.13'); assert d.source == os.environ['ARCHIVE_URL'], d.source"
+          $env:PYAPP_PROJECT_PATH = (Get-ChildItem wheels/hatch-1.16.5-*.whl).FullName
+          $env:PYAPP_EXEC_SPEC = 'hatch.cli:main'
+          $env:PYAPP_FULL_ISOLATION = 'true'
+          $env:PYAPP_SKIP_INSTALL = 'true'
+          $env:PYAPP_UV_ENABLED = 'false'
+          $env:PYAPP_PASS_LOCATION = 'true'
+          $env:PYAPP_DISTRIBUTION_SOURCE = 'https://invalid.invalid/hatch-dist-aarch64-pc-windows-msvc.tar.gz'
+          $env:PYAPP_DISTRIBUTION_PATH_PREFIX = 'python'
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal
+          rustup run $env:RUST_TOOLCHAIN rustc -vV
+          rustup run $env:RUST_TOOLCHAIN cargo install --path pyapp --locked --target aarch64-pc-windows-msvc --root launcher
+          Copy-Item launcher/bin/pyapp.exe launcher/bin/hatch.exe
+      - name: Validate PE and run with relocated bootstrap
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          function Assert-Arm64([string]$Path) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Path).Path)
+            if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0x5a4d) { throw "Invalid DOS header: $Path" }
+            $pe = [BitConverter]::ToInt32($bytes, 60)
+            if ($pe -lt 64 -or $pe -gt $bytes.Length - 26 -or [BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0xaa64) {
+              throw "Not a Windows ARM64 PE: $Path"
+            }
+          }
+          Assert-Arm64 launcher/bin/hatch.exe
+          tar.exe -czf out/hatch-dist-aarch64-pc-windows-msvc.tar.gz -C bootstrap python
+          Compress-Archive -LiteralPath launcher/bin/hatch.exe -DestinationPath out/hatch-aarch64-pc-windows-msvc.zip
+          New-Item -ItemType Directory -Path 'smoke path' | Out-Null
+          tar.exe -xzf out/hatch-dist-aarch64-pc-windows-msvc.tar.gz -C 'smoke path'
+          Expand-Archive -LiteralPath out/hatch-aarch64-pc-windows-msvc.zip -DestinationPath 'smoke path'
+          $hatch = (Resolve-Path 'smoke path/hatch.exe').Path
+          $env:HATCH_CONFIG = "$PWD/smoke-hatch.toml"
+          '# Isolated smoke test' | Set-Content -LiteralPath $env:HATCH_CONFIG
+          $env:HATCH_DATA_DIR = "$PWD/smoke-data"
+          $env:PYAPP_INSTALL_DIR_HATCH = "$PWD/no-bootstrap"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $missing = (& $hatch --version 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -eq 0 -or $missing -notmatch 'requires its preseeded Python distribution') { throw "Unexpected missing-bootstrap result: $missing" }
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PYAPP_INSTALL_DIR_HATCH = (Resolve-Path 'smoke path').Path
+          $version = (& $hatch --version | Out-String).Trim()
+          if ($version -notmatch '1\.16\.5$') { throw "Unexpected Hatch version: $version" }
+          $version
+          & $hatch python show
+          foreach ($exe in @('python/python.exe', 'python/Scripts/uv.exe', 'python/Scripts/uvx.exe', 'python/Scripts/uvw.exe')) { Assert-Arm64 "smoke path/$exe" }
+          & 'smoke path/python/python.exe' -m pip --version
+          & 'smoke path/python/Scripts/uv.exe' --version
+          & 'smoke path/python/Scripts/uvx.exe' --version
+          & $hatch python install --private --dir "$PWD/managed-python" 3.13
+          $managed = (& $hatch python find --dir "$PWD/managed-python" 3.13 | Out-String).Trim()
+          if (!(Resolve-Path -LiteralPath $managed).Path.StartsWith("$PWD\managed-python\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected managed interpreter path' }
+          Assert-Arm64 $managed
+          & $managed -c "import platform, sys; assert platform.machine().upper() == 'ARM64'; assert sys.version_info[:3] == (3, 13, 9)"
+          Copy-Item LICENSE.txt out/Hatch-LICENSE.txt
+          Copy-Item pyapp/LICENSE* out/
+          @(
+            "Hatch upstream: b998d2b755bc0dca20054f96da8981532444fc2a",
+            "Fork build: $env:GITHUB_SHA",
+            "PyApp upstream: $env:PYAPP_REVISION",
+            "Python source SHA-256: $env:ARCHIVE_SHA256",
+            ('Launcher PE SHA-256: ' + (Get-FileHash launcher/bin/hatch.exe -Algorithm SHA256).Hash.ToLowerInvariant())
+          ) | Set-Content out/PROVENANCE.txt
+          Get-ChildItem out -File | Sort-Object Name | ForEach-Object {
+            (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
+          } | Set-Content SHA256SUMS
+          Move-Item SHA256SUMS out/
+      - name: Upload CI candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hatch-1.16.5-windows-arm64
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
